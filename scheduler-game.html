@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Memory Scheduler — Static Partitioning Game</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0d0f14;
+    --surface: #151820;
+    --surface2: #1c2030;
+    --border: rgba(255,255,255,0.08);
+    --border-active: rgba(255,255,255,0.2);
+    --text: #e8eaf0;
+    --muted: #6b7280;
+    --accent: #5b8cff;
+    --accent-dim: rgba(91,140,255,0.15);
+    --green: #34d399;
+    --green-dim: rgba(52,211,153,0.12);
+    --amber: #fbbf24;
+    --amber-dim: rgba(251,191,36,0.12);
+    --red: #f87171;
+    --red-dim: rgba(248,113,113,0.12);
+    --purple: #a78bfa;
+    --purple-dim: rgba(167,139,250,0.12);
+    --mono: 'Space Mono', monospace;
+    --sans: 'DM Sans', sans-serif;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    padding: 24px 16px 60px;
+  }
+
+  /* scanline texture */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+    pointer-events: none;
+    z-index: 999;
+  }
+
+  .container { max-width: 860px; margin: 0 auto; }
+
+  /* HEADER */
+  header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-bottom: 32px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .logo {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  h1 {
+    font-family: var(--mono);
+    font-size: clamp(18px, 4vw, 26px);
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+  h1 span { color: var(--accent); }
+
+  .stats {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 16px;
+    text-align: center;
+    min-width: 90px;
+  }
+  .stat-label {
+    font-size: 10px;
+    font-family: var(--mono);
+    color: var(--muted);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .stat-value {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  /* INSTRUCTION BAR */
+  .instruction {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .instruction b { color: var(--text); font-weight: 500; }
+  .step-dot {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    background: var(--accent-dim);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 11px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+
+  /* FEEDBACK */
+  .feedback {
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 13px;
+    margin-bottom: 20px;
+    display: none;
+    border: 1px solid;
+    animation: fadeIn .2s ease;
+  }
+  .feedback.show { display: flex; align-items: center; gap: 10px; }
+  .feedback.success { background: var(--green-dim); border-color: rgba(52,211,153,0.3); color: var(--green); }
+  .feedback.warning { background: var(--amber-dim); border-color: rgba(251,191,36,0.3); color: var(--amber); }
+  .feedback.info { background: var(--accent-dim); border-color: rgba(91,140,255,0.3); color: var(--accent); }
+  .feedback.error { background: var(--red-dim); border-color: rgba(248,113,113,0.3); color: var(--red); }
+  .feedback-icon { font-size: 18px; flex-shrink: 0; }
+
+  @keyframes fadeIn { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
+
+  /* PROCESS DECK */
+  .section-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+
+  .process-deck {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 28px;
+  }
+
+  .process-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 18px;
+    cursor: pointer;
+    transition: all .15s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 90px;
+    position: relative;
+    overflow: hidden;
+  }
+  .process-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transition: transform .15s ease;
+  }
+  .process-card:hover:not(.placed) {
+    border-color: var(--border-active);
+    background: var(--surface2);
+    transform: translateY(-2px);
+  }
+  .process-card:hover:not(.placed)::before { transform: scaleX(1); }
+  .process-card.selected {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .process-card.selected::before { transform: scaleX(1); }
+  .process-card.placed {
+    opacity: 0.3;
+    cursor: default;
+  }
+  .process-card.rejected {
+    opacity: 0.4;
+    cursor: default;
+    border-color: rgba(248,113,113,0.3);
+    background: var(--red-dim);
+  }
+  .proc-id {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .proc-size {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .proc-badge {
+    position: absolute;
+    top: 6px; right: 6px;
+    font-size: 10px;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* PARTITION GRID */
+  .partition-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-bottom: 28px;
+  }
+
+  .partition-slot {
+    background: var(--surface);
+    border: 1px dashed var(--border-active);
+    border-radius: 12px;
+    padding: 16px;
+    cursor: pointer;
+    transition: all .15s ease;
+    min-height: 120px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: relative;
+    overflow: hidden;
+  }
+  .partition-slot.clickable:hover {
+    border-style: solid;
+    transform: translateY(-2px);
+  }
+  .partition-slot.occupied {
+    border-style: solid;
+    cursor: default;
+  }
+  .partition-slot.too-small {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .partition-slot .part-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .part-id {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .part-size {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .part-status {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .part-bar-wrap {
+    height: 6px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 3px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .part-bar {
+    height: 100%;
+    border-radius: 3px;
+    transition: width .4s ease;
+  }
+  .part-waste {
+    font-size: 11px;
+    font-family: var(--mono);
+  }
+
+  /* color themes per partition */
+  .p-a { --pc: #5b8cff; --pc-dim: rgba(91,140,255,0.1); }
+  .p-b { --pc: #34d399; --pc-dim: rgba(52,211,153,0.1); }
+  .p-c { --pc: #a78bfa; --pc-dim: rgba(167,139,250,0.1); }
+  .p-d { --pc: #fbbf24; --pc-dim: rgba(251,191,36,0.1); }
+
+  .partition-slot.occupied { background: var(--pc-dim); border-color: var(--pc); }
+  .partition-slot.clickable:hover { border-color: var(--pc); background: var(--pc-dim); }
+  .part-id { color: var(--pc); }
+  .part-bar { background: var(--pc); }
+
+  /* RESULT PANEL */
+  .result-panel {
+    display: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+    animation: fadeIn .3s ease;
+  }
+  .result-panel.show { display: block; }
+  .result-title {
+    font-family: var(--mono);
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .result-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-bottom: 20px;
+  }
+  .result-table th {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  .result-table td {
+    padding: 10px 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .result-table tr:last-child td { border-bottom: none; }
+  .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-family: var(--mono);
+  }
+  .tag-green { background: var(--green-dim); color: var(--green); border: 1px solid rgba(52,211,153,0.2); }
+  .tag-amber { background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(251,191,36,0.2); }
+  .tag-red   { background: var(--red-dim);   color: var(--red);   border: 1px solid rgba(248,113,113,0.2); }
+
+  .score-big {
+    text-align: center;
+    padding: 20px;
+    background: var(--surface2);
+    border-radius: 12px;
+    margin-bottom: 20px;
+  }
+  .score-big .label { font-size: 11px; font-family: var(--mono); color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 6px; }
+  .score-big .value { font-family: var(--mono); font-size: 48px; font-weight: 700; color: var(--accent); }
+
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  button {
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 10px 20px;
+    border-radius: 8px;
+    cursor: pointer;
+    border: 1px solid var(--border-active);
+    background: transparent;
+    color: var(--text);
+    transition: all .15s ease;
+  }
+  button:hover { background: var(--surface2); border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #4a7ae8; }
+
+  /* highlight ring on clickable partition when something selected */
+  .partition-slot.highlight-ring {
+    box-shadow: 0 0 0 2px var(--pc);
+  }
+
+  @media (max-width: 500px) {
+    .partition-grid { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div>
+      <div class="logo">OS Memory Management</div>
+      <h1>Memory <span>Scheduler</span></h1>
+    </div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Skor</div>
+        <div class="stat-value" id="score">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Terbuang</div>
+        <div class="stat-value" id="wasted" style="color:var(--amber)">0 KB</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Proses</div>
+        <div class="stat-value" id="placed-count" style="color:var(--green)">0/4</div>
+      </div>
+    </div>
+  </header>
+
+  <div class="instruction" id="instruction-bar">
+    <div class="step-dot">1</div>
+    <div><b>Pilih kartu proses</b> di bawah, lalu klik partisi yang paling cocok untuk menempatkannya.</div>
+  </div>
+
+  <div id="feedback" class="feedback"></div>
+
+  <div class="section-label">Antrian Proses</div>
+  <div class="process-deck" id="process-deck"></div>
+
+  <div class="section-label">Partisi Memori (RAM 650 KB)</div>
+  <div class="partition-grid" id="partition-grid"></div>
+
+  <div class="result-panel" id="result-panel">
+    <div class="result-title">
+      <span style="font-size:22px">&#9632;</span> Hasil Akhir
+    </div>
+    <div class="score-big">
+      <div class="label">Total Skor</div>
+      <div class="value" id="final-score">0</div>
+    </div>
+    <table class="result-table" id="result-table"></table>
+    <div class="btn-row">
+      <button class="primary" onclick="resetGame()">&#8635; Main Lagi</button>
+      <button onclick="showStrategy()">Lihat Strategi Best-Fit</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const PARTITIONS = [
+  { id:'A', size:50,  cls:'p-a' },
+  { id:'B', size:100, cls:'p-b' },
+  { id:'C', size:200, cls:'p-c' },
+  { id:'D', size:300, cls:'p-d' },
+];
+const PROCESSES = [
+  { id:'P1', size:40  },
+  { id:'P2', size:90  },
+  { id:'P3', size:180 },
+  { id:'P4', size:260 },
+  { id:'P5', size:310 },
+];
+
+let selected = null;
+let state = {}; // partId -> process or null
+let history = [];
+let score = 0;
+let totalWasted = 0;
+
+function init() {
+  selected = null; score = 0; totalWasted = 0; history = [];
+  PARTITIONS.forEach(p => state[p.id] = null);
+  document.getElementById('score').textContent = '0';
+  document.getElementById('wasted').textContent = '0 KB';
+  document.getElementById('placed-count').textContent = '0/4';
+  document.getElementById('result-panel').classList.remove('show');
+  hideFeedback();
+  setInstruction(1, 'Pilih kartu proses di bawah, lalu klik partisi yang paling cocok.');
+  renderDeck();
+  renderPartitions();
+}
+
+function setInstruction(step, text) {
+  document.getElementById('instruction-bar').innerHTML =
+    `<div class="step-dot">${step}</div><div>${text}</div>`;
+}
+
+function showFeedback(type, icon, msg) {
+  const el = document.getElementById('feedback');
+  el.className = `feedback show ${type}`;
+  el.innerHTML = `<span class="feedback-icon">${icon}</span><span>${msg}</span>`;
+}
+function hideFeedback() {
+  document.getElementById('feedback').className = 'feedback';
+}
+
+function renderDeck() {
+  const deck = document.getElementById('process-deck');
+  deck.innerHTML = '';
+  PROCESSES.forEach(p => {
+    const placed = history.some(h => h.pid === p.id);
+    const rejected = !placed && PARTITIONS.every(part => part.size < p.size || state[part.id] !== null);
+    const isSelected = selected && selected.id === p.id;
+
+    const card = document.createElement('div');
+    card.className = 'process-card' +
+      (isSelected ? ' selected' : '') +
+      (placed ? ' placed' : '') +
+      (rejected && !placed ? ' rejected' : '');
+
+    card.innerHTML = `
+      <div class="proc-id">${p.id}</div>
+      <div class="proc-size">${p.size} KB</div>
+      ${placed ? '<span class="proc-badge" style="background:var(--green-dim);color:var(--green)">&#10003;</span>' : ''}
+      ${rejected && !placed ? '<span class="proc-badge" style="background:var(--red-dim);color:var(--red)">&#10007;</span>' : ''}
+    `;
+    if (!placed && !rejected) card.onclick = () => selectProcess(p);
+    deck.appendChild(card);
+  });
+}
+
+function selectProcess(p) {
+  selected = (selected && selected.id === p.id) ? null : p;
+  if (selected) {
+    setInstruction(2, `<b>${selected.id} (${selected.size} KB)</b> dipilih — sekarang klik partisi yang paling cocok.`);
+    showFeedback('info', '&#9654;', `${selected.id} dipilih. Klik partisi tujuan.`);
+  } else {
+    setInstruction(1, 'Pilih kartu proses di bawah, lalu klik partisi yang paling cocok.');
+    hideFeedback();
+  }
+  renderDeck();
+  renderPartitions();
+}
+
+function renderPartitions() {
+  const grid = document.getElementById('partition-grid');
+  grid.innerHTML = '';
+  PARTITIONS.forEach(p => {
+    const occupant = state[p.id];
+    const canFit = selected && selected.size <= p.size && !occupant;
+    const tooSmall = selected && selected.size > p.size && !occupant;
+
+    const slot = document.createElement('div');
+    slot.className = `partition-slot ${p.cls}` +
+      (occupant ? ' occupied' : '') +
+      (canFit ? ' clickable highlight-ring' : '') +
+      (tooSmall ? ' too-small' : '');
+
+    let inner = `<div class="part-header">
+      <span class="part-id">Partisi ${p.id}</span>
+      <span class="part-size">${p.size} KB</span>
+    </div>`;
+
+    if (occupant) {
+      const waste = p.size - occupant.size;
+      const pct = Math.round((occupant.size / p.size) * 100);
+      inner += `<div class="part-status" style="color:var(--pc)">&#10003; ${occupant.id} — ${occupant.size} KB</div>`;
+      inner += `<div class="part-bar-wrap"><div class="part-bar" style="width:${pct}%"></div></div>`;
+      inner += `<div class="part-waste" style="color:var(--muted)">Sisa: ${waste} KB (internal fragmentation)</div>`;
+    } else if (tooSmall) {
+      inner += `<div class="part-status">Terlalu kecil untuk ${selected ? selected.id : ''}</div>`;
+    } else if (canFit) {
+      inner += `<div class="part-status" style="color:var(--pc)">&#9654; Klik untuk tempatkan</div>`;
+    } else {
+      inner += `<div class="part-status">Kosong</div>`;
+    }
+
+    slot.innerHTML = inner;
+    if (canFit) slot.onclick = () => placeProcess(p);
+    grid.appendChild(slot);
+  });
+}
+
+function placeProcess(partition) {
+  if (!selected) return;
+  const proc = selected;
+
+  const availablePartitions = PARTITIONS.filter(p => p.size >= proc.size && state[p.id] === null);
+  const bestFit = availablePartitions.sort((a,b) => a.size - b.size)[0];
+  const isBestFit = bestFit && bestFit.id === partition.id;
+
+  const waste = partition.size - proc.size;
+  let pts = 0;
+  if (isBestFit) {
+    pts = 10;
+  } else if (bestFit) {
+    const diff = partition.size - bestFit.size;
+    pts = Math.max(0, 10 - Math.floor(diff / 50) * 3);
+  }
+
+  score += pts;
+  totalWasted += waste;
+  state[partition.id] = proc;
+  history.push({ pid:proc.id, psize:proc.size, partId:partition.id, partSize:partition.size, waste, pts, isBestFit });
+
+  const placed = history.length;
+  document.getElementById('score').textContent = score;
+  document.getElementById('wasted').textContent = totalWasted + ' KB';
+  document.getElementById('placed-count').textContent = placed + '/4';
+
+  if (isBestFit) {
+    showFeedback('success', '&#10003;', `Best-fit! ${proc.id} (${proc.size} KB) → Partisi ${partition.id} (${partition.size} KB). Sisa ${waste} KB. +${pts} poin`);
+  } else {
+    showFeedback('warning', '&#9651;', `${proc.id} → Partisi ${partition.id}. Sisa ${waste} KB. Partisi ${bestFit.id} lebih efisien. +${pts} poin`);
+  }
+
+  selected = null;
+  setInstruction(1, 'Pilih kartu proses berikutnya.');
+  renderDeck();
+  renderPartitions();
+
+  const remaining = PROCESSES.filter(p => !history.some(h => h.pid === p.id));
+  const noMoves = remaining.every(p =>
+    p.size > 300 || PARTITIONS.every(part => part.size < p.size || state[part.id] !== null)
+  );
+  if (noMoves) setTimeout(showResult, 700);
+}
+
+function showResult() {
+  const panel = document.getElementById('result-panel');
+  panel.classList.add('show');
+  document.getElementById('final-score').textContent = score;
+
+  const rejected = PROCESSES.filter(p => !history.some(h => h.pid === p.id));
+  let rows = '';
+
+  history.forEach(h => {
+    const tag = h.isBestFit
+      ? `<span class="tag tag-green">best-fit</span>`
+      : `<span class="tag tag-amber">tidak optimal</span>`;
+    rows += `<tr>
+      <td><span style="font-family:var(--mono);font-weight:700">${h.pid}</span></td>
+      <td style="font-family:var(--mono)">${h.psize} KB</td>
+      <td style="font-family:var(--mono)">Partisi ${h.partId} (${h.partSize} KB)</td>
+      <td style="font-family:var(--mono)">${h.waste} KB</td>
+      <td>${tag}</td>
+      <td style="font-family:var(--mono);color:var(--accent)">+${h.pts}</td>
+    </tr>`;
+  });
+  rejected.forEach(p => {
+    rows += `<tr>
+      <td><span style="font-family:var(--mono);font-weight:700">${p.id}</span></td>
+      <td style="font-family:var(--mono)">${p.size} KB</td>
+      <td colspan="2" style="color:var(--red);font-size:12px">Tidak ada partisi yang cukup besar</td>
+      <td><span class="tag tag-red">ditolak</span></td>
+      <td style="font-family:var(--mono);color:var(--muted)">0</td>
+    </tr>`;
+  });
+
+  document.getElementById('result-table').innerHTML = `
+    <thead>
+      <tr>
+        <th>Proses</th><th>Ukuran</th><th>Partisi</th><th>Sisa</th><th>Status</th><th>Poin</th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="3" style="padding:12px 10px 0;font-weight:500">Total memori terbuang</td>
+        <td style="padding:12px 10px 0;font-family:var(--mono);color:var(--amber)">${totalWasted} KB</td>
+        <td></td>
+        <td style="padding:12px 10px 0;font-family:var(--mono);font-weight:700;color:var(--accent)">${score}</td>
+      </tr>
+    </tfoot>
+  `;
+
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function resetGame() {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  setTimeout(init, 300);
+}
+
+function showStrategy() {
+  const info = `Strategi Best-Fit:\n\nBest-fit memilih partisi TERKECIL yang masih cukup untuk menampung proses.\n\nContoh:\n- Proses 40 KB → Partisi 50 KB (sisa 10 KB) ✓\n- Proses 90 KB → Partisi 100 KB (sisa 10 KB) ✓\n- Proses 180 KB → Partisi 200 KB (sisa 20 KB) ✓\n- Proses 260 KB → Partisi 300 KB (sisa 40 KB) ✓\n- Proses 310 KB → Tidak ada partisi cukup ✗\n\nTotal terbuang optimal: 80 KB dari 650 KB (~12%)`;
+  alert(info);
+}
+
+init();
+</script>
+</body>
+</html>
